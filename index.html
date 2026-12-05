@@ -41,17 +41,19 @@ main{max-width:760px;margin:auto}.stats{display:grid;grid-template-columns:repea
 <div class="field"><label>Tên tiết mục *</label><input id="name" required placeholder="Ví dụ: Đất nước trọn niềm vui"></div>
 <div class="row"><div class="field"><label>Người biểu diễn</label><input id="performer" placeholder="Tên người tập"></div><div class="field"><label>Nhạc cụ</label><select id="instrument"><option>Sáo điện tử</option><option>Saxophone</option><option>Hát</option><option>Khác</option></select></div></div>
 <div class="row"><div class="field"><label>Tông nhạc</label><input id="key" placeholder="Ví dụ: C / Am"></div><div class="field"><label>Trạng thái</label><select id="status"><option>Chưa tập</option><option>Đang tập</option><option>Đã thuộc</option><option>Sẵn sàng biểu diễn</option></select></div></div>
-<div class="field"><label>Beat nhạc (MP3/WAV/M4A)</label><input id="beat" type="file" accept="audio/*"><div class="filehint" id="beatInfo">Chọn tệp âm thanh trong ứng dụng Tệp trên iPhone. Beat sẽ được lưu cùng tiết mục trên thiết bị.</div></div>
+<div class="field"><label>Beat nhạc (MP3/WAV/M4A)</label><input id="beat" type="file"><div class="filehint" id="beatInfo">Chọn tệp âm thanh trong ứng dụng Tệp trên iPhone. Beat sẽ được lưu cùng tiết mục trên thiết bị.</div></div>
 <div class="field"><label>Link YouTube (tùy chọn – chỉ mở khi có mạng)</label><input id="youtube" type="url" placeholder="https://www.youtube.com/..."></div>
 <div class="field"><label>Ghi chú</label><textarea id="notes" placeholder="Ghi chú cách vào bài, đoạn khó, tempo…"></textarea></div>
 <div class="row"><button type="button" class="btn secondary" id="cancelBtn">Hủy</button><button type="submit" class="btn">Lưu tiết mục</button></div>
 </form></div></div>
 <div class="modal" id="playerModal"><div class="sheet"><h2 id="playerTitle">Phát beat</h2><div id="playerBody"></div><button class="btn secondary" style="width:100%;margin-top:15px" id="closePlayer">Đóng</button></div></div>
 <script>
-const DB='hoa-phuong-song-list-v1'; let songs=[]; let filter='all'; let currentAudio=null;
+const DB='hoa-phuong-song-list-v2'; let songs=[]; let filter='all'; let currentAudio=null; let dbPromise;
 const $=id=>document.getElementById(id);
-function load(){try{songs=JSON.parse(localStorage.getItem(DB)||'[]')}catch{songs=[]} render()}
-function save(){localStorage.setItem(DB,JSON.stringify(songs));render()}
+function openDB(){if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('songs',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});return dbPromise}
+async function persist(){const db=await openDB();await new Promise((resolve,reject)=>{const tx=db.transaction('songs','readwrite');const st=tx.objectStore('songs');st.clear();songs.forEach(s=>st.put(s));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});render()}
+async function load(){try{const db=await openDB();songs=await new Promise((resolve,reject)=>{const r=db.transaction('songs').objectStore('songs').getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)});if(!songs.length){try{const old=JSON.parse(localStorage.getItem('hoa-phuong-song-list-v1')||'[]');if(old.length){songs=old;await persist();}}catch{}}}catch(e){songs=[];alert('Không mở được bộ nhớ ứng dụng. Hãy tải lại trang khi có Internet.')}render()}
+function save(){persist().catch(()=>alert('Không lưu được dữ liệu. Hãy kiểm tra dung lượng iPhone.'))}
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function render(){
  $('total').textContent=songs.length;$('learned').textContent=songs.filter(s=>s.status==='Đã thuộc'||s.status==='Sẵn sàng biểu diễn').length;$('ready').textContent=songs.filter(s=>s.status==='Sẵn sàng biểu diễn').length;
@@ -67,14 +69,14 @@ function openYoutube(id){const s=songs.find(x=>x.id===id);if(s?.youtube)window.o
 function playBeat(id){const s=songs.find(x=>x.id===id);if(!s?.beatData)return;$('playerTitle').textContent=s.name;$('playerBody').innerHTML=`<p class="meta">${esc(s.beatName||'Beat')}</p><audio class="player" controls autoplay src="${s.beatData}"></audio>`;$('playerModal').classList.add('show')}
 $('addBtn').onclick=()=>openModal();$('cancelBtn').onclick=()=>$('editModal').classList.remove('show');$('closePlayer').onclick=()=>$('playerModal').classList.remove('show');$('search').oninput=render;
 $('filters').onclick=e=>{let b=e.target.closest('[data-filter]');if(!b)return;filter=b.dataset.filter;document.querySelectorAll('.chip').forEach(x=>x.classList.toggle('active',x===b));render()};
-$('songForm').onsubmit=async e=>{e.preventDefault();let id=$('songId').value||crypto.randomUUID();let old=songs.find(s=>s.id===id);let file=$('beat').files[0];let beatData=old?.beatData||'';let beatName=old?.beatName||'';if(file){if(file.size>35*1024*1024){alert('Tệp beat lớn hơn 35 MB. Hãy chọn tệp nhỏ hơn để tránh đầy bộ nhớ iPhone.');return}beatData=await new Promise((res,rej)=>{let r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)});beatName=file.name}
+$('songForm').onsubmit=async e=>{e.preventDefault();let id=$('songId').value||crypto.randomUUID();let old=songs.find(s=>s.id===id);let file=$('beat').files[0];let beatData=old?.beatData||'';let beatName=old?.beatName||'';if(file){const valid=/\.(mp3|wav|m4a|aac|ogg|caf)$/i.test(file.name)||/^audio\//i.test(file.type);if(!valid){alert('Vui lòng chọn tệp âm thanh MP3, WAV, M4A, AAC hoặc OGG.');return}if(file.size>35*1024*1024){alert('Tệp beat lớn hơn 35 MB. Hãy chọn tệp nhỏ hơn.');return}beatData=await new Promise((res,rej)=>{let r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)});beatName=file.name}
 let s={id,name:$('name').value.trim(),performer:$('performer').value.trim(),instrument:$('instrument').value,key:$('key').value.trim(),status:$('status').value,youtube:$('youtube').value.trim(),notes:$('notes').value.trim(),beatData,beatName};
 if(old)songs=songs.map(x=>x.id===id?s:x);else songs.push(s);
-try{localStorage.setItem(DB,JSON.stringify(songs));$('editModal').classList.remove('show');render()}catch(err){alert('Bộ nhớ iPhone có thể đã đầy. Hãy thử beat nhỏ hơn hoặc xóa bớt dữ liệu.')}
+try{await persist();$('editModal').classList.remove('show')}catch(err){alert('Không lưu được beat. Hãy kiểm tra dung lượng iPhone rồi thử lại.')}
 };
 $('backupBtn').onclick=()=>{const blob=new Blob([JSON.stringify({app:'Kho tiết mục Hoa Phượng',version:1,songs},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='sao-luu-kho-tiet-muc.json';a.click();URL.revokeObjectURL(a.href)};
 $('restoreBtn').onclick=()=>$('restoreFile').click();
-$('restoreFile').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let data=JSON.parse(await f.text());if(!Array.isArray(data.songs))throw 0;if(confirm('Khôi phục sẽ thay thế danh sách hiện tại. Tiếp tục?')){songs=data.songs;save();alert('Đã khôi phục dữ liệu.')}}catch{alert('Tệp sao lưu không hợp lệ.')}e.target.value=''};
+$('restoreFile').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let data=JSON.parse(await f.text());if(!Array.isArray(data.songs))throw 0;if(confirm('Khôi phục sẽ thay thế danh sách hiện tại. Tiếp tục?')){songs=data.songs;await persist();alert('Đã khôi phục dữ liệu.')}}catch{alert('Tệp sao lưu không hợp lệ hoặc bộ nhớ không đủ.')}e.target.value=''};
 $('aboutBtn').onclick=()=>alert('Cách dùng:\\n1. Nhấn + Thêm để nhập tiết mục.\\n2. Chọn MP3/WAV/M4A để lưu beat offline.\\n3. Dùng bộ lọc để xem tiến độ tập.\\n4. Sao lưu định kỳ ra tệp JSON.\\n\\nLink YouTube cần Internet; chỉ beat đã nhập vào ứng dụng mới phát offline.');
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 load();
